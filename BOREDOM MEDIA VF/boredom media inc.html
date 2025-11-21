@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Boredom Media — Working Version</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: #000; color: white; }
+  </style>
+</head>
+
+<body class="pt-10">
+
+  <div class="max-w-md mx-auto p-6">
+
+    <h1 class="text-4xl font-bold text-center mb-8 bg-gradient-to-r from-purple-400 to-pink-600 text-transparent bg-clip-text">
+      Boredom Media
+    </h1>
+
+    <!-- AUTH -->
+    <div id="authBox" class="bg-slate-900 p-6 rounded-2xl">
+      <input id="email" type="email" placeholder="Email" class="w-full p-3 mb-4 bg-slate-800 rounded-xl">
+      <input id="password" type="password" placeholder="Password" class="w-full p-3 mb-4 bg-slate-800 rounded-xl">
+      <input id="username" type="text" placeholder="Username (Sign Up only)" class="w-full p-3 mb-4 bg-slate-800 rounded-xl hidden">
+      
+      <button id="authAction" class="w-full py-3 bg-gradient-to-r from-purple-600 to-pink-600 rounded-xl font-bold">Log In</button>
+      
+      <p class="text-center mt-4">
+        <span id="toggleAuth" class="text-purple-400 cursor-pointer hover:underline">
+          Need an account? Sign Up
+        </span>
+      </p>
+    </div>
+
+    <!-- POST CREATION -->
+    <div id="postBox" class="hidden mt-10 bg-slate-900 p-6 rounded-2xl">
+      <textarea id="postText" placeholder="What's happening?" class="w-full h-28 p-4 bg-slate-800 rounded-xl mb-4"></textarea>
+      <input id="fileInput" type="file" class="w-full bg-slate-800 p-2 rounded-xl mb-4" accept="image/*,video/*">
+      <button id="postBtn" class="w-full py-3 bg-gradient-to-r from-pink-600 to-purple-600 rounded-xl font-bold">
+        Post
+      </button>
+    </div>
+
+    <!-- FEED -->
+    <div id="feed" class="mt-10 space-y-6"></div>
+
+  </div>
+
+
+  <!-- 🔥 FULL APP SCRIPT -->
+  <script type="module">
+
+    /* -------------------------------------------------------
+       ███ Firebase Initialization (merged)
+    --------------------------------------------------------- */
+
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-app.js";
+    import { 
+      getAuth, createUserWithEmailAndPassword, 
+      signInWithEmailAndPassword, onAuthStateChanged 
+    } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-auth.js";
+
+    import { 
+      getFirestore, collection, addDoc, serverTimestamp,
+      query, orderBy, onSnapshot, setDoc, doc
+    } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-firestore.js";
+
+    import { 
+      getStorage, ref, uploadBytes, getDownloadURL 
+    } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-storage.js";
+
+    // Your Firebase config
+    const firebaseConfig = {
+      apiKey: "AIzaSyCNr6B3kiTwVnTXe8BbvIx9gkqYoQveACY",
+      authDomain: "bore-1d0e6.firebaseapp.com",
+      projectId: "bore-1d0e6",
+      storageBucket: "bore-1d0e6.firebasestorage.app",
+      messagingSenderId: "290127621846",
+      appId: "1:290127621846:web:5d5b83f82033079059e377",
+      measurementId: "G-ECGE9RWFWH"
+    };
+
+    // Init Firebase
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    const storage = getStorage(app);
+
+
+    /* -------------------------------------------------------
+       ███ AUTH LOGIC
+    --------------------------------------------------------- */
+
+    let mode = "login";
+
+    const email = document.getElementById("email");
+    const pass = document.getElementById("password");
+    const username = document.getElementById("username");
+    const authBox = document.getElementById("authBox");
+    const postBox = document.getElementById("postBox");
+    const authAction = document.getElementById("authAction");
+
+    document.getElementById("toggleAuth").onclick = () => {
+      mode = (mode === "login") ? "signup" : "login";
+      username.classList.toggle("hidden", mode === "login");
+      authAction.textContent = (mode === "login" ? "Log In" : "Sign Up");
+      document.getElementById("toggleAuth").textContent =
+        mode === "login" ? "Need an account? Sign Up" : "Have an account? Log In";
+    };
+
+    authAction.onclick = async () => {
+      try {
+        if (mode === "signup") {
+          const cred = await createUserWithEmailAndPassword(auth, email.value, pass.value);
+          await setDoc(doc(db, "users", cred.user.uid), {
+            username: username.value,
+            email: email.value
+          });
+        } else {
+          await signInWithEmailAndPassword(auth, email.value, pass.value);
+        }
+      } catch (e) {
+        alert(e.message);
+      }
+    };
+
+    onAuthStateChanged(auth, user => {
+      authBox.classList.toggle("hidden", !!user);
+      postBox.classList.toggle("hidden", !user);
+    });
+
+
+    /* -------------------------------------------------------
+       ███ POST CREATION LOGIC
+    --------------------------------------------------------- */
+
+    document.getElementById("postBtn").onclick = async () => {
+      const text = document.getElementById("postText").value.trim();
+      const file = document.getElementById("fileInput").files[0];
+      let mediaUrl = null;
+
+      if (file) {
+        const fileRef = ref(storage, "posts/" + Date.now() + "_" + file.name);
+        await uploadBytes(fileRef, file);
+        mediaUrl = await getDownloadURL(fileRef);
+      }
+
+      await addDoc(collection(db, "posts"), {
+        text,
+        mediaUrl,
+        user: auth.currentUser.uid,
+        timestamp: serverTimestamp()
+      });
+
+      document.getElementById("postText").value = "";
+      document.getElementById("fileInput").value = "";
+    };
+
+
+    /* -------------------------------------------------------
+       ███ FEED (Realtime)
+    --------------------------------------------------------- */
+
+    const feed = document.getElementById("feed");
+    const q = query(collection(db, "posts"), orderBy("timestamp", "desc"));
+
+    onSnapshot(q, snap => {
+      feed.innerHTML = "";
+
+      snap.forEach(doc => {
+        const p = doc.data();
+        const isVideo = p.mediaUrl && /\.(mp4|webm|ogg)$/i.test(p.mediaUrl);
+
+        feed.innerHTML += `
+          <div class="bg-slate-900 p-4 rounded-2xl shadow-xl">
+            <p class="mb-2">${p.text}</p>
+
+            ${p.mediaUrl ? 
+              (isVideo 
+                ? `<video controls class="w-full rounded"><source src="${p.mediaUrl}"></video>`
+                : `<img src="${p.mediaUrl}" class="w-full rounded">`) 
+              : ""}
+
+            <p class="text-xs text-gray-400 mt-2">
+              Posted ${p.timestamp ? new Date(p.timestamp.toDate()).toLocaleString() : "Just now"}
+            </p>
+          </div>
+        `;
+      });
+    });
+
+  </script>
+
+</body>
+</html>
